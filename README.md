@@ -1,4 +1,4 @@
-# Attendance Register (KIET)
+# Attendance (KIET)
 
 A personal attendance dashboard for CyberVidya: overall %, per-subject "how many can I skip",
 a projection planner, a leave log, and a leave-letter writer. Plain HTML/JS — no build step, no server, no database.
