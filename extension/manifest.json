@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Attendance Register Bridge",
+  "version": "1.0",
+  "description": "Hands your CyberVidya login token to your own Attendance Register page. The token never goes in a URL.",
+  "permissions": ["storage", "declarativeNetRequestWithHostAccess"],
+  "host_permissions": ["https://kiet.cybervidya.net/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://kiet.cybervidya.net/*"],
+      "js": ["erp.js"],
+      "run_at": "document_end"
+    },
+    {
+      "matches": ["https://YOUR-APP.pages.dev/*", "http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["site.js"],
+      "run_at": "document_end"
+    }
+  ],
+  "declarative_net_request": {
+    "rule_resources": [{ "id": "erp_api", "enabled": true, "path": "rules.json" }]
+  }
+}
