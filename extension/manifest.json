@@ -12,7 +12,7 @@
       "run_at": "document_end"
     },
     {
-      "matches": ["https://YOUR-APP.pages.dev/*", "http://localhost/*", "http://127.0.0.1/*"],
+      "matches": ["https://cybervidya2.pages.dev/*", "http://localhost/*", "http://127.0.0.1/*"],
       "js": ["site.js"],
       "run_at": "document_end"
     }

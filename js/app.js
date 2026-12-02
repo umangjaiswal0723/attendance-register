@@ -1,5 +1,5 @@
 import { THRESHOLD, pct, maxSkips, needToAttend, statusClass, signed, overall, planStats, missAlerts } from './calc.js';
-import { fetchAttendance, fetchSchedule, tokenExpiry, SessionExpired, dateKey } from './api.js';
+import { fetchAttendance, fetchSchedule, tokenExpiry, SessionExpired, dateKey, startLogin, verifyOtp, LoginError } from './api.js';
 import { demoSubjects, demoStudent, demoSchedule } from './demo.js';
 
 const WINDOW_DAYS = 14;
@@ -21,6 +21,7 @@ const S = {
   skipped: new Set(), planType: 'Personal', planReason: '',
   selected: new Set(), pendingAttachment: null, openLetters: new Set(),
   lastSnapshot: null,
+  login: { step: 'credentials', txn: null, user: '', busy: false, err: '' },
 };
 const subj = (id) => S.subjects.find((x) => x.id === id);
 const todayKey = () => dateKey(new Date());
@@ -67,16 +68,17 @@ function afterLoad() {
   S.lastSnapshot = lsGet('kiet_snapshot_' + S.student.roll, null);
   lsSet('kiet_snapshot_' + S.student.roll, { date: todayKey(), subjects: S.subjects.map((s) => ({ id: s.id, name: s.name, short: s.short, attended: s.attended, total: s.total })) });
 }
-function connect(token) {
+function connect(token, silent = false) {
   token = String(token || '').trim().replace(/^"|"$/g, '').replace(/^GlobalEducation\s+/i, '');
   if (!token) return;
   const exp = tokenExpiry(token);
-  if (exp && exp.getTime() < Date.now()) { S.error = 'That token has already expired. Log in to CyberVidya again and copy a fresh one.'; render(); return; }
+  if (exp && exp.getTime() < Date.now()) { if (!silent) { S.error = 'That session has expired. Log in again.'; render(); } return; }
   S.mode = 'live'; S.token = token; ssSet('kiet_token', token);
   loadLive();
 }
 function disconnect() {
   S.mode = null; S.token = null; S.student = null; S.subjects = []; S.byDate = {}; ssSet('kiet_token', null);
+  S.login = { step: 'credentials', txn: null, user: '', busy: false, err: '' };
   $('regno').textContent = 'KIET';
 }
 
@@ -86,8 +88,8 @@ window.addEventListener('message', (e) => {
   const d = e.data;
   if (d && d.source === 'kiet-bridge' && d.type === 'hello') { if (!S.mode && !S.loading) render(); return; }
   if (d && d.source === 'kiet-bridge' && d.type === 'token' && typeof d.token === 'string' && S.mode !== 'demo') {
-    if (S.mode === 'live' && S.token === d.token) return;
-    connect(d.token);
+    if (S.mode || S.loading) return; // never override a login you just did
+    connect(d.token, true);
   }
 });
 const extensionInstalled = () => !!document.getElementById('kiet-extension-installed');
@@ -248,20 +250,28 @@ function plannerHtml() {
   return h + '</div>';
 }
 
-// --- connect screen ---
-function connectHtml() {
-  const ext = extensionInstalled();
-  return `<div class="connect"><h2>Connect your attendance</h2>
-    <p class="hint" style="margin:0 0 14px;">Your login token stays in this browser tab. Nothing is sent to any server of ours — there isn't one.</p>
-    ${S.error ? `<div class="err" style="margin:0 0 12px;">${esc(S.error)}</div>` : ''}
-    <div class="opt"><div class="subject-name">1 · With the browser extension ${ext ? '<span class="badge">detected ✓</span>' : '<span class="badge">not detected</span>'}</div>
-      <div class="hint">Install the extension (see README), then log in to CyberVidya in another tab. This page connects by itself.</div>
-      <button class="primary" onclick="window.open('https://kiet.cybervidya.net/','_blank','noopener')">open CyberVidya</button></div>
-    <div class="opt"><div class="subject-name">2 · Paste a token</div>
-      <div class="hint">On CyberVidya, press F12 → Console, run <code>localStorage.getItem('authenticationtoken')</code>, and paste the result. Tokens expire after about an hour.</div>
-      <textarea id="tok" rows="2" placeholder="eyJhbGciOi…"></textarea><button class="primary" onclick="K.connectPasted()">connect</button></div>
-    <div class="opt"><div class="subject-name">3 · Just look around</div><div class="hint">Loads a demo snapshot so you can try every tab.</div>
-      <button class="primary" onclick="K.demo()">try the demo</button></div></div>`;
+// --- login screen ---
+function loginHtml() {
+  const L = S.login, ext = extensionInstalled();
+  const notice = !ext ? `<div class="hint" style="margin-top:12px;">Browser extension not detected — logging in needs it (see README). <a href="#" onclick="location.reload();return false;">recheck</a></div>` : '';
+  const err = (S.error || L.err) ? `<div class="err" style="margin:0 0 12px;">${esc(L.err || S.error)}</div>` : '';
+  const form = L.step === 'otp' ? `
+    <p class="hint" style="margin:0 0 6px;">CyberVidya sent you an OTP. Enter it below.</p>
+    <form onsubmit="K.otp(event)">
+      <label>OTP</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" autofocus ${L.busy ? 'disabled' : ''}>
+      <button class="primary" type="submit" ${L.busy ? 'disabled' : ''}>${L.busy ? 'verifying…' : 'verify'}</button>
+      <button class="ghost" type="button" style="margin-left:8px;" onclick="K.backToLogin()" ${L.busy ? 'disabled' : ''}>back</button>
+    </form>` : `
+    <form onsubmit="K.login(event)">
+      <label>CyberVidya username (roll number or email)</label>
+      <input id="u" value="${esc(L.user)}" autocomplete="username" autocapitalize="off" spellcheck="false" ${L.busy ? 'disabled' : ''}>
+      <label>password</label>
+      <input id="p" type="password" autocomplete="current-password" ${L.busy ? 'disabled' : ''}>
+      <button class="primary" type="submit" ${L.busy ? 'disabled' : ''}>${L.busy ? 'logging in…' : 'log in'}</button>
+    </form>`;
+  return `<div class="connect"><h2>Log in</h2>
+    <p class="hint" style="margin:0 0 14px;">Use your normal CyberVidya login. Your password goes from this page straight to CyberVidya — it isn't sent to any server of ours (there isn't one), and it isn't stored.</p>
+    ${err}<div class="opt">${form}${notice}</div></div>`;
 }
 
 // ---------- render ----------
@@ -269,7 +279,7 @@ const TABS = [['dash', 'dashboard'], ['today', 'today'], ['leaves', 'leaves'], [
 function render() {
   const app = $('app');
   if (S.loading) { app.innerHTML = '<div class="connect"><div class="empty">loading your attendance…</div></div>'; return; }
-  if (!S.mode) { app.innerHTML = connectHtml(); return; }
+  if (!S.mode) { app.innerHTML = loginHtml(); return; }
   const exp = S.token ? tokenExpiry(S.token) : null;
   const mins = exp ? Math.round((exp.getTime() - Date.now()) / 60000) : null;
   const who = `<div class="who"><div><strong>${esc(S.student.name || 'Student')}</strong> <span class="badge">${S.mode === 'demo' ? 'demo data' : 'live'}</span>
@@ -284,7 +294,35 @@ function render() {
 const K = window.K = {
   tab(t) { S.tab = t; render(); },
   demo: loadDemo,
-  connectPasted() { connect($('tok').value); },
+  async login(e) {
+    e.preventDefault();
+    const user = $('u').value.trim(), pass = $('p').value;
+    S.login.user = user; S.error = '';
+    if (!user || !pass) { S.login.err = 'Enter your username and password.'; render(); return; }
+    S.login.busy = true; S.login.err = ''; render();
+    try {
+      const r = await startLogin(user, pass);
+      S.login.busy = false;
+      if (r.token) { connect(r.token); return; }
+      S.login.step = 'otp'; S.login.txn = r.transactionId; render();
+      const o = $('otp'); if (o) o.focus();
+    } catch (err) {
+      S.login.busy = false; S.login.err = err instanceof LoginError ? err.message : 'Something went wrong. Try again.'; render();
+    }
+  },
+  async otp(e) {
+    e.preventDefault();
+    const code = $('otp').value.trim();
+    if (!code) { S.login.err = 'Enter the OTP.'; render(); return; }
+    S.login.busy = true; S.login.err = ''; render();
+    try {
+      const token = await verifyOtp(code, S.login.txn);
+      S.login.busy = false; connect(token);
+    } catch (err) {
+      S.login.busy = false; S.login.err = err instanceof LoginError ? err.message : 'Something went wrong. Try again.'; render();
+    }
+  },
+  backToLogin() { S.login.step = 'credentials'; S.login.txn = null; S.login.err = ''; render(); },
   refresh() { if (S.mode === 'live') loadLive(); },
   logout() { disconnect(); S.error = ''; render(); },
   dismissBriefing() { lsSet('kiet_last_briefing', todayKey()); render(); },

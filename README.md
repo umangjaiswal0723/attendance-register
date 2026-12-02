@@ -1,11 +1,11 @@
-# Attendance (KIET)
+# Attendance Register (KIET)
 
 A personal attendance dashboard for CyberVidya: overall %, per-subject "how many can I skip",
 a projection planner, a leave log, and a leave-letter writer. Plain HTML/JS — no build step, no server, no database.
 
 ## Run it locally
     python3 -m http.server 8000     # then open http://localhost:8000
-Click **try the demo** to see every tab with sample data.
+Run it with the extension installed to log in. (For development, `K.demo()` in the browser console loads sample data.)
 
 ## Deploy (Cloudflare Pages, free)
 1. Push this folder (without `extension/` if you like) to a GitHub repo.
@@ -13,18 +13,18 @@ Click **try the demo** to see every tab with sample data.
 3. Build command: *(leave empty)* · Output directory: `/`
 4. You get `https://<name>.pages.dev`.
 
-## Install the extension (needed for live data)
-The browser blocks a website from calling CyberVidya directly. The extension (a) copies your login
-token from the CyberVidya tab, (b) hands it to *your* page by message — never in the URL — and
-(c) removes the `Origin`/`Referer` headers on API calls made *from your page only*.
+## Install the extension (needed to log in)
+The browser blocks a website from calling CyberVidya directly. The extension removes the `Origin`/`Referer`
+headers on API calls made *from your page only*, so the login and attendance calls go through.
 
 1. Open `extension/manifest.json` and `extension/rules.json` and replace **both** `YOUR-APP.pages.dev`
    with your real domain. (Keep it your own domain only — don't use a wildcard.)
-2. Chrome → `chrome://extensions` → Developer mode → **Load unpacked** → choose the `extension` folder.
-3. Open your site, click **open CyberVidya**, log in. Your site connects by itself.
-   Tokens last about an hour; log in to CyberVidya again when the badge says expired.
+2. Chrome -> `chrome://extensions` -> Developer mode -> **Load unpacked** -> choose the `extension` folder.
+3. Open your site and log in with your CyberVidya username and password, then the OTP CyberVidya sends you.
 
-No extension? Use **Paste a token** on the connect screen — but live calls will usually be blocked by the browser.
+Your password goes from your browser straight to CyberVidya. It is not stored anywhere; only the session token
+is kept, in this tab's `sessionStorage`, and it is cleared when you log out or close the tab.
+If you are already logged in to CyberVidya in another tab, the extension can also pass that session to your page automatically.
 
 ## Tests
     node --test tests/test.mjs

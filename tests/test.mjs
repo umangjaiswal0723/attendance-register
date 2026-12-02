@@ -96,3 +96,48 @@ test('demoSchedule produces weekday classes only', () => {
   assert.equal(Object.keys(s).length, 10);
   assert.equal(s['2026-11-30'].length, 6);
 });
+
+// ---------- login ----------
+import { webcrypto } from 'node:crypto';
+if (!globalThis.crypto || !globalThis.crypto.subtle) globalThis.crypto = webcrypto;
+
+test('encryptField matches the CryptoJS reference output (AES-128-CBC, PKCS7, base64)', async () => {
+  assert.equal(await A.encryptField('2025011014000'), 'vxQtaAcRnqBMiw8ulDqVxg==');
+  assert.equal(await A.encryptField('p@ss Word!123'), 'NATxj7eqccUSC/81OW1HGQ==');
+});
+
+test('startLogin sends encrypted credentials, never the plain password', async () => {
+  let sent;
+  globalThis.fetch = async (url, o) => { sent = { url, body: JSON.parse(o.body), method: o.method }; return { ok: true, status: 200, json: async () => ({ data: { transactionId: 'tx1' } }) }; };
+  const r = await A.startLogin('2025011014000', 'p@ss Word!123');
+  assert.deepEqual(r, { transactionId: 'tx1' });
+  assert.equal(sent.url, 'https://kiet.cybervidya.net/api/auth/encrypt/login');
+  assert.equal(sent.method, 'POST');
+  assert.equal(sent.body.userName, 'vxQtaAcRnqBMiw8ulDqVxg==');
+  assert.equal(sent.body.password, 'NATxj7eqccUSC/81OW1HGQ==');
+  assert.ok(!JSON.stringify(sent.body).includes('p@ss'));
+  assert.equal(sent.body.device, 'WEB');
+});
+
+test('startLogin: direct token, bad password, network failure', async () => {
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ data: { token: 'T' } }) });
+  assert.deepEqual(await A.startLogin('u', 'p'), { token: 'T' });
+  globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ message: 'Invalid credentials' }) });
+  await assert.rejects(() => A.startLogin('u', 'p'), (e) => e instanceof A.LoginError && e.kind === 'credentials' && e.message === 'Invalid credentials');
+  globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => { throw new Error('no body'); } });
+  await assert.rejects(() => A.startLogin('u', 'p'), (e) => e.message === 'Invalid username or password.');
+  globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  await assert.rejects(() => A.startLogin('u', 'p'), (e) => e.kind === 'network');
+  globalThis.fetch = async () => ({ ok: false, status: 500, json: async () => ({}) });
+  await assert.rejects(() => A.startLogin('u', 'p'), (e) => e.kind === 'other');
+});
+
+test('verifyOtp posts the transaction and returns the token', async () => {
+  let sent;
+  globalThis.fetch = async (url, o) => { sent = { url, body: JSON.parse(o.body) }; return { ok: true, status: 200, json: async () => ({ token: 'SESSION' }) }; };
+  assert.equal(await A.verifyOtp(' 123456 ', 'tx1'), 'SESSION');
+  assert.equal(sent.url, 'https://kiet.cybervidya.net/api/auth/verify/otp');
+  assert.deepEqual(sent.body, { otp: '123456', transactionId: 'tx1', device: 'WEB', version: null });
+  globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({}) });
+  await assert.rejects(() => A.verifyOtp('0', 'tx1'), (e) => e.kind === 'otp' && e.message === 'Wrong or expired OTP.');
+});

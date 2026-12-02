@@ -112,3 +112,62 @@ export async function fetchSchedule(token, subjects, days = 14, from = new Date(
   }
   return normalizeSchedule(entries, subjects);
 }
+
+// ---------- login ----------
+// CyberVidya's web client AES-encrypts the username and password before sending them. The key/IV are constants in
+// CyberVidya's own public web app (not a secret of ours); we have to use the same ones for the server to accept the login.
+const LOGIN_KEY_B64 = 'NPdLWA5w7yFQhPeUuKmO/A==';
+const LOGIN_IV_B64 = 'bV5V6nK4phvQG9ZhkAjugQ==';
+const b64ToBytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const bytesToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+
+export async function encryptField(text) {
+  const key = await crypto.subtle.importKey('raw', b64ToBytes(LOGIN_KEY_B64), 'AES-CBC', false, ['encrypt']);
+  const out = await crypto.subtle.encrypt({ name: 'AES-CBC', iv: b64ToBytes(LOGIN_IV_B64) }, key, new TextEncoder().encode(text));
+  return bytesToB64(out);
+}
+
+export class LoginError extends Error {
+  constructor(message, kind) { super(message); this.kind = kind; } // kind: 'credentials' | 'otp' | 'network' | 'other'
+}
+
+async function post(path, body, badInputMsg, kind) {
+  let res;
+  try {
+    res = await fetch(BASE_URL + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new LoginError('Could not reach CyberVidya. Make sure the browser extension is installed and enabled.', 'network');
+  }
+  let json = null;
+  try { json = await res.json(); } catch { /* not JSON */ }
+  if (!res.ok) {
+    const serverMsg = json && (json.message || json.error || (json.data && json.data.message));
+    if (res.status === 400 || res.status === 401) throw new LoginError(typeof serverMsg === 'string' && serverMsg ? serverMsg : badInputMsg, kind);
+    if (res.status === 403) throw new LoginError('Access forbidden. Check your details and try again.', kind);
+    throw new LoginError("CyberVidya's login service isn't responding right now. Try again in a moment.", 'other');
+  }
+  return json || {};
+}
+const pickToken = (j) => j.token || (j.data && j.data.token) || null;
+
+/** Step 1. Resolves { token } if CyberVidya logs you straight in, or { transactionId } when it sends an OTP. */
+export async function startLogin(userName, password) {
+  const json = await post('/api/auth/encrypt/login', {
+    userName: await encryptField(userName), password: await encryptField(password),
+    device: 'WEB', version: null, reCaptchaToken: null,
+  }, 'Invalid username or password.', 'credentials');
+  const token = pickToken(json);
+  if (token) return { token };
+  const transactionId = json.data && json.data.transactionId;
+  if (!transactionId) throw new LoginError("CyberVidya didn't start an OTP. Try again in a moment.", 'other');
+  return { transactionId };
+}
+
+/** Step 2. Resolves the session token. */
+export async function verifyOtp(otp, transactionId) {
+  const json = await post('/api/auth/verify/otp', { otp: String(otp).trim(), transactionId, device: 'WEB', version: null },
+    'Wrong or expired OTP.', 'otp');
+  const token = pickToken(json);
+  if (!token) throw new LoginError("CyberVidya didn't return a session. Try logging in again.", 'other');
+  return token;
+}

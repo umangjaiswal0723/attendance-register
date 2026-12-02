@@ -11,7 +11,7 @@
     },
     "condition": {
       "urlFilter": "|https://kiet.cybervidya.net/api/",
-      "initiatorDomains": ["YOUR-APP.pages.dev", "localhost", "127.0.0.1"],
+      "initiatorDomains": ["cybervidya2.pages.dev", "localhost", "127.0.0.1"],
       "excludedRequestMethods": ["options"]
     }
   }
